@@ -1,0 +1,19 @@
+# group_vars/all.yml - settings shared by every machine. Playbooks read these as {{ variable_name }}.
+
+# Kubernetes minor version to install. The repository serves the newest patch of this version.
+k8s_version_series: "v1.37"
+
+# Calico (the pod network) version.
+calico_version: "v3.33.1"
+
+# The control-plane machine's IP address (the address other nodes use to reach the API server).
+master_ip: "192.168.142.100"
+
+# The network the VMs live on.
+node_subnet: "192.168.142.0/24"
+
+# The private network Kubernetes hands out to pods. It must NOT overlap with node_subnet.
+pod_cidr: "10.244.0.0/16"
+
+# The private network Kubernetes uses for Service addresses.
+service_cidr: "10.96.0.0/12"

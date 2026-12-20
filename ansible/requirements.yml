@@ -1,0 +1,4 @@
+# Extra Ansible modules this project needs (installed with: ansible-galaxy collection install -r requirements.yml)
+collections:
+  # ansible.posix provides the firewalld and sysctl modules.
+  - name: ansible.posix
