@@ -1,0 +1,36 @@
+---
+# 00-preflight.yml - stop early, with a clear message, if a machine cannot run Kubernetes.
+- name: Pre-flight checks on every node
+  hosts: k8s
+  gather_facts: true
+  tasks:
+    - name: Check the operating system is RHEL family, major version 9
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['os_family'] == "RedHat"
+          - ansible_facts['distribution_major_version'] == "9"
+        fail_msg: "This project is written for RHEL 9 or a compatible clone."
+        success_msg: "OS OK: {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}"
+
+    - name: Check there are at least 2 CPUs (Kubernetes needs 2)
+      ansible.builtin.assert:
+        that: ansible_facts['processor_vcpus'] >= 2
+        fail_msg: "Give this VM at least 2 CPUs."
+        success_msg: "CPU OK: {{ ansible_facts['processor_vcpus'] }}"
+
+    - name: Check there is at least 1700 MB of memory (Kubernetes needs 1700)
+      ansible.builtin.assert:
+        that: ansible_facts['memtotal_mb'] >= 1700
+        fail_msg: "Give this VM at least 2 GB of memory."
+        success_msg: "Memory OK: {{ ansible_facts['memtotal_mb'] }} MB"
+
+    - name: List the enabled software repositories
+      ansible.builtin.command: dnf -q repolist --enabled
+      register: repos
+      changed_when: false
+
+    - name: Check the base RHEL repository is available (a RHEL VM must be registered)
+      ansible.builtin.assert:
+        that: "'baseos' in (repos.stdout | lower)"
+        fail_msg: "No BaseOS repository. Register this RHEL VM (subscription-manager register) and try again."
+        success_msg: "Software repositories OK"
