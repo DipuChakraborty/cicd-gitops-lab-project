@@ -1,0 +1,99 @@
+---
+# 01-prepare-nodes.yml - the operating-system settings Kubernetes requires, applied to every node.
+- name: Prepare every node for Kubernetes
+  hosts: k8s
+  vars:
+    # Kernel network settings: let the Linux firewall see bridged traffic and let the node forward packets.
+    k8s_sysctl:
+      net.bridge.bridge-nf-call-iptables: "1"
+      net.bridge.bridge-nf-call-ip6tables: "1"
+      net.ipv4.ip_forward: "1"
+  tasks:
+    - name: Set the machine's hostname to its name in the inventory
+      ansible.builtin.hostname:
+        name: "{{ inventory_hostname }}"
+
+    - name: Let the nodes find each other by name (add them to /etc/hosts)
+      ansible.builtin.blockinfile:
+        path: /etc/hosts
+        marker: "# {mark} ANSIBLE MANAGED KUBERNETES NODES"
+        block: |
+          {% for h in groups['k8s'] %}
+          {{ hostvars[h]['ansible_host'] }} {{ h }}
+          {% endfor %}
+
+    - name: Turn swap off right now (the kubelet refuses to run with swap on)
+      ansible.builtin.command: swapoff -a
+      changed_when: false
+
+    - name: Keep swap off after a reboot (comment out swap lines in /etc/fstab)
+      ansible.builtin.replace:
+        path: /etc/fstab
+        regexp: '^([^#\n].*\sswap\s.*)$'
+        replace: '# \1'
+
+    - name: Set SELinux to permissive right now (the Kubernetes install guide asks for this)
+      ansible.builtin.command: setenforce 0
+      failed_when: false
+      changed_when: false
+
+    - name: Keep SELinux permissive after a reboot
+      ansible.builtin.lineinfile:
+        path: /etc/selinux/config
+        regexp: '^SELINUX='
+        line: SELINUX=permissive
+
+    - name: List the kernel modules to load at every boot
+      ansible.builtin.copy:
+        dest: /etc/modules-load.d/k8s.conf
+        mode: "0644"
+        content: |
+          overlay
+          br_netfilter
+
+    - name: Load those kernel modules right now
+      ansible.builtin.command: "modprobe {{ item }}"
+      loop:
+        - overlay
+        - br_netfilter
+      changed_when: false
+
+    - name: Apply the kernel network settings
+      ansible.posix.sysctl:
+        name: "{{ item.key }}"
+        value: "{{ item.value }}"
+        sysctl_file: /etc/sysctl.d/99-kubernetes.conf
+        state: present
+        reload: true
+      loop: "{{ k8s_sysctl | dict2items }}"
+
+    - name: Install the small tools Kubernetes depends on
+      ansible.builtin.dnf:
+        name:
+          - chrony
+          - iproute-tc
+          - iptables-nft
+          - conntrack-tools
+          - socat
+        state: present
+
+    - name: Keep the clock correct (certificates break when clocks drift)
+      ansible.builtin.service:
+        name: chronyd
+        state: started
+        enabled: true
+
+    - name: Tell NetworkManager to leave Calico's network interfaces alone
+      ansible.builtin.copy:
+        dest: /etc/NetworkManager/conf.d/calico.conf
+        mode: "0644"
+        content: |
+          [keyfile]
+          unmanaged-devices=interface-name:cali*;interface-name:tunl*;interface-name:vxlan.calico;interface-name:vxlan-v6.calico;interface-name:wireguard.cali;interface-name:wg-v6.cali
+      notify: Reload NetworkManager
+
+  handlers:
+    - name: Reload NetworkManager
+      ansible.builtin.service:
+        name: NetworkManager
+        state: reloaded
