@@ -1,0 +1,48 @@
+---
+# 03-container-runtime.yml - install containerd, the program that actually runs containers.
+- name: Install and configure containerd on every node
+  hosts: k8s
+  tasks:
+    - name: Add the Docker software repository (it publishes the containerd package for RHEL 9)
+      ansible.builtin.yum_repository:
+        name: docker-ce-stable
+        description: Docker CE Stable
+        baseurl: "https://download.docker.com/linux/rhel/9/$basearch/stable"
+        gpgcheck: true
+        gpgkey: https://download.docker.com/linux/rhel/gpg
+        enabled: true
+
+    - name: Install containerd
+      ansible.builtin.dnf:
+        name: containerd.io
+        state: present
+
+    - name: Check whether the config already uses the systemd cgroup driver
+      ansible.builtin.command: grep -q "SystemdCgroup = true" /etc/containerd/config.toml
+      register: cgroup_check
+      failed_when: false
+      changed_when: false
+
+    - name: Write containerd's full default configuration (the packaged one disables Kubernetes support)
+      ansible.builtin.shell: containerd config default > /etc/containerd/config.toml
+      when: cgroup_check.rc != 0
+      notify: Restart containerd
+
+    - name: Make containerd use the systemd cgroup driver (must match the kubelet)
+      ansible.builtin.replace:
+        path: /etc/containerd/config.toml
+        regexp: 'SystemdCgroup = false'
+        replace: 'SystemdCgroup = true'
+      notify: Restart containerd
+
+    - name: Start containerd now and at every boot
+      ansible.builtin.service:
+        name: containerd
+        state: started
+        enabled: true
+
+  handlers:
+    - name: Restart containerd
+      ansible.builtin.service:
+        name: containerd
+        state: restarted

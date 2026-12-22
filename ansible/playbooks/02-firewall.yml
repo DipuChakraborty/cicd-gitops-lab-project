@@ -1,0 +1,66 @@
+---
+# 02-firewall.yml - turn firewalld ON and open only what the cluster needs.
+- name: Configure firewalld on every node
+  hosts: k8s
+  tasks:
+    - name: Make sure firewalld is installed
+      ansible.builtin.dnf:
+        name: firewalld
+        state: present
+
+    - name: Start firewalld now and at every boot
+      ansible.builtin.service:
+        name: firewalld
+        state: started
+        enabled: true
+
+    - name: Allow SSH (so Ansible and we never lock ourselves out)
+      ansible.posix.firewalld:
+        service: ssh
+        permanent: true
+        immediate: true
+        state: enabled
+
+    - name: Allow the NodePort range (the demo app and the Argo CD web page use these)
+      ansible.posix.firewalld:
+        port: 30000-32767/tcp
+        permanent: true
+        immediate: true
+        state: enabled
+
+    - name: Allow the Kubernetes API server port, on the control plane only
+      ansible.posix.firewalld:
+        port: 6443/tcp
+        permanent: true
+        immediate: true
+        state: enabled
+      when: inventory_hostname in groups['control_plane']
+
+    - name: Trust the cluster's own networks (the node network and the pod network)
+      ansible.posix.firewalld:
+        source: "{{ item }}"
+        zone: trusted
+        permanent: true
+        immediate: true
+        state: enabled
+      loop:
+        - "{{ node_subnet }}"
+        - "{{ pod_cidr }}"
+
+    - name: List the existing firewalld policies
+      ansible.builtin.command: firewall-cmd --permanent --get-policies
+      register: fw_policies
+      changed_when: false
+
+    - name: Create a policy that lets trusted traffic be forwarded (pods talking to pods and to the internet)
+      ansible.builtin.shell: |
+        firewall-cmd --permanent --new-policy k8s-forward
+        firewall-cmd --permanent --policy k8s-forward --add-ingress-zone trusted
+        firewall-cmd --permanent --policy k8s-forward --add-egress-zone ANY
+        firewall-cmd --permanent --policy k8s-forward --set-target ACCEPT
+      when: "'k8s-forward' not in fw_policies.stdout.split()"
+      notify: Reload firewalld
+
+  handlers:
+    - name: Reload firewalld
+      ansible.builtin.command: firewall-cmd --reload
