@@ -1,0 +1,34 @@
+---
+# 04-kubernetes-packages.yml - install kubeadm (builds the cluster), kubelet (the node agent) and kubectl (the command-line client).
+- name: Install the Kubernetes packages on every node
+  hosts: k8s
+  tasks:
+    - name: Add the official Kubernetes software repository
+      ansible.builtin.yum_repository:
+        name: kubernetes
+        description: Kubernetes
+        baseurl: "https://pkgs.k8s.io/core:/stable:/{{ k8s_version_series }}/rpm/"
+        gpgcheck: true
+        gpgkey: "https://pkgs.k8s.io/core:/stable:/{{ k8s_version_series }}/rpm/repodata/repomd.xml.key"
+        enabled: true
+        # Stops a normal "dnf update" from upgrading Kubernetes by accident.
+        exclude:
+          - kubelet
+          - kubeadm
+          - kubectl
+          - cri-tools
+          - kubernetes-cni
+
+    - name: Install kubelet, kubeadm and kubectl
+      ansible.builtin.dnf:
+        name:
+          - kubelet
+          - kubeadm
+          - kubectl
+        state: present
+        disable_excludes: kubernetes
+
+    - name: Enable the kubelet at boot (kubeadm starts it later)
+      ansible.builtin.service:
+        name: kubelet
+        enabled: true
